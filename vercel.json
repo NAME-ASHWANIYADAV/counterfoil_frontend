@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/", "destination": "https://counterfoilbackend-vk0oz091.back4.app/" },
-    { "source": "/:path*", "destination": "https://counterfoilbackend-vk0oz091.back4.app/:path*" }
+    { "source": "/", "destination": "https://counterfoil-backend-12ja.onrender.com/" },
+    { "source": "/:path*", "destination": "https://counterfoil-backend-12ja.onrender.com/:path*" }
   ]
 }

@@ -18,7 +18,7 @@ browser ── https://<your-app>.vercel.app          (THIS repo, deployed on Ve
                     │   proxies every path, same origin —
                     │   sessions, forms and the live poller just work
                     ▼
-          https://counterfoilbackend-vk0oz091.back4.app (backend repo, Docker container on Back4App)
+          https://counterfoil-backend-12ja.onrender.com (backend repo, Docker on Render)
           renders the pages in ui/templates · runs agents, warrants, receipts
 ```
 
@@ -33,7 +33,7 @@ talks to the Vercel origin, cookies stay first-party and nothing needed CORS.
    `/healthz`).
 2. Import **this repo** in Vercel (no framework, no build command) and put your backend
    URL into `vercel.json` — it ships pointing at
-   `https://counterfoilbackend-vk0oz091.back4.app`; edit that one line if your service name
+   `https://counterfoil-backend-12ja.onrender.com`; edit that one line if your service name
    differs. Deploy. The whole product is now live at your Vercel URL.
 
 ## What's in `ui/` (the interface source)
