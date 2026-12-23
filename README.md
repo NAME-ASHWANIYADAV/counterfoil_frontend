@@ -7,6 +7,15 @@
 > source** for review. The runnable service lives in
 > [`counterfoil_backend`](https://github.com/NAME-ASHWANIYADAV/counterfoil_backend).
 
+## Links
+
+| What | Where |
+|---|---|
+| Live product | https://counterfoilfrontend.vercel.app/ |
+| Demo video, 5 min | https://youtu.be/M0mzLsTeiVQ |
+| Backend (the runnable service, run guide and docs) | https://github.com/NAME-ASHWANIYADAV/counterfoil_backend |
+| Supporting documents | https://drive.google.com/drive/folders/1Q_Paoa6xi_gj_ZQvONxMux9wcd7sG9uD |
+
 ## How the two repos connect
 
 Counterfoil's interface is deliberately **server-rendered**: the same Go process that
