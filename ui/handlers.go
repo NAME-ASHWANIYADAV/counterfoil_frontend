@@ -19,7 +19,7 @@ import (
 )
 
 func (s *Server) routes() {
-	m := s.mux
+	m := recMux{s}
 	m.Handle("GET /static/", http.FileServerFS(staticFS))
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok") })
 
@@ -38,12 +38,14 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /approvals/{id}/decide", s.approvalDecide)
 	m.HandleFunc("POST /tasks/{id}/done", s.taskDone)
 	m.HandleFunc("POST /tasks/{id}/skip", s.taskSkip)
+	m.HandleFunc("POST /tasks/{id}/ack", s.taskAck)
 
 	m.HandleFunc("GET /cases", s.casesPage)
 	m.HandleFunc("GET /cases/{id}", s.casePage)
 	m.HandleFunc("GET /indoubt", s.indoubtPage)
 	m.HandleFunc("POST /indoubt/{id}/resolve", s.indoubtResolve)
 	m.HandleFunc("POST /indoubt/{id}/draft", s.indoubtDraft)
+	m.HandleFunc("POST /indoubt/release-held", s.releaseHeld)
 
 	m.HandleFunc("GET /dashboard", s.dashboardPage)
 
@@ -65,11 +67,31 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /people", s.peoplePage)
 	m.HandleFunc("GET /people/{id}", s.personPage)
 	m.HandleFunc("GET /clocks", s.clocksPage)
+	m.HandleFunc("GET /readiness", s.readinessPage)
+	m.HandleFunc("GET /adapters", s.adaptersPage)
+	m.HandleFunc("GET /clearance", s.clearancePage)
+	m.HandleFunc("GET /milestones", s.milestonesPage)
+	m.HandleFunc("POST /milestones/run", s.milestonesRun)
+	m.HandleFunc("GET /rules", s.rulesPage)
+	m.HandleFunc("POST /rules/propose", s.rulesPropose)
+	m.HandleFunc("POST /rules/confirm", s.rulesConfirm)
+	m.HandleFunc("POST /rules/rollback", s.rulesRollback)
+	m.HandleFunc("POST /rules/template", s.rulesTemplate)
+	m.HandleFunc("POST /rules/optout", s.rulesOptOut)
 	m.HandleFunc("GET /settlement/{id}", s.settlementPage)
 	m.HandleFunc("GET /doctrine", s.doctrinePage)
 
 	m.HandleFunc("GET /onboarding/new", s.onboardingNewPage)
 	m.HandleFunc("POST /onboarding/start", s.onboardingStart)
+	m.HandleFunc("GET /offers/new", s.offerNewPage)
+	m.HandleFunc("POST /offers/start", s.offerStart)
+	m.HandleFunc("GET /offers/{id}/edit", s.offerEditPage)
+	m.HandleFunc("POST /offers/{id}/edit", s.offerEdit)
+	m.HandleFunc("POST /offers/{id}/withdraw", s.offerWithdraw)
+	m.HandleFunc("POST /offers/{id}/correct", s.offerCorrect)
+	m.HandleFunc("GET /offers/{id}/document", s.offerDocument)
+	// Machine-to-machine: authenticated by the Connect HMAC, not a session.
+	m.HandleFunc("POST /hooks/docusign", s.docusignHook)
 	m.HandleFunc("GET /survey/{id}", s.surveyPage)
 	m.HandleFunc("POST /survey/{id}", s.surveySubmit)
 	m.HandleFunc("GET /search", s.searchPage)
@@ -86,14 +108,15 @@ func (s *Server) routes() {
 func (s *Server) loginPage(w http.ResponseWriter, r *http.Request) {
 	type vm struct {
 		Users []core.User
+		Rows  map[string]string // persona -> HRIS associate id
 		Tape  []core.Receipt
 		Seq   int64
 		Head  string
 	}
 	users := s.app.Users()
-	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5}
+	order := map[string]int{"leaver": 0, "manager": 1, "payroll": 2, "hrops": 3, "hradmin": 4, "auditor": 5, "admin": 6, "it": 7}
 	sort.SliceStable(users, func(i, j int) bool { return order[users[i].Role] < order[users[j].Role] })
-	v := vm{Users: users}
+	v := vm{Users: users, Rows: s.app.PersonaRows()}
 	// The ledger, live: the login proves the product before anyone signs
 	// in — the last few receipts and the chain head, real, not staged.
 	all := s.app.Receipts(0, "")
@@ -145,7 +168,7 @@ func (s *Server) home(w http.ResponseWriter, r *http.Request) {
 type chatVM struct {
 	Emp       core.Employee
 	Msgs      []kernel.ChatMsg
-	Case      *core.Case
+	Case      *core.Case `field:"subject"`
 	StepsDone int
 	StepsAll  int
 	Pending   pendingIntake
@@ -199,7 +222,7 @@ func (s *Server) chatPage(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- my exit (the leaver's case room)
 
 type myexitVM struct {
-	C            caseVM
+	C            CaseVM
 	Tasks        []*core.Task
 	ClocksClosed int
 	ClocksAll    int
@@ -391,8 +414,16 @@ type workVM struct {
 	Decisions []decisionRow
 }
 
+// Roles named in spec §6, per surface. Every page names its roles.
+var (
+	taskRoles     = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "admin", "it"}
+	approvalRoles = []string{"manager", "payroll", "hrops", "hradmin", "auditor"}
+	receiptRoles  = []string{"leaver", "manager", "payroll", "hrops", "hradmin", "auditor"}
+	surveyRoles   = []string{"leaver", "manager", "hrops", "hradmin"}
+)
+
 func (s *Server) workPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, append(taskRoles, "auditor")...)
 	if !ok {
 		return
 	}
@@ -443,7 +474,7 @@ type approvalVM struct {
 type kv struct{ K, V string }
 
 func (s *Server) approvalPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, approvalRoles...)
 	if !ok {
 		return
 	}
@@ -479,7 +510,7 @@ func (s *Server) approvalPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) approvalDecide(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, approvalRoles...)
 	if !ok {
 		return
 	}
@@ -521,7 +552,7 @@ func safeBack(v string) string {
 }
 
 func (s *Server) taskDone(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, taskRoles...)
 	if !ok {
 		return
 	}
@@ -531,8 +562,20 @@ func (s *Server) taskDone(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, safeBack(r.FormValue("back")), http.StatusSeeOther)
 }
 
+// taskAck is the one-click acknowledgement an escalation reminder carries.
+func (s *Server) taskAck(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, taskRoles...)
+	if !ok {
+		return
+	}
+	if err := s.app.AcknowledgeTask(r.PathValue("id"), u.ID); err != nil {
+		s.setFlash(r, err.Error())
+	}
+	http.Redirect(w, r, safeBack(r.FormValue("back")), http.StatusSeeOther)
+}
+
 func (s *Server) taskSkip(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, taskRoles...)
 	if !ok {
 		return
 	}
@@ -566,8 +609,8 @@ type clockVM struct {
 	DaysLeft int
 }
 
-type caseVM struct {
-	C         *core.Case
+type CaseVM struct {
+	C         *core.Case `field:"subject"`
 	Emp       core.Employee
 	Steps     []stepVM
 	Clocks    []clockVM
@@ -581,8 +624,8 @@ type caseVM struct {
 	StepsAll  int
 }
 
-func (s *Server) buildCaseVM(c *core.Case, forLeaver bool) caseVM {
-	vm := caseVM{C: c, Coverage: map[string]int{}}
+func (s *Server) buildCaseVM(c *core.Case, forLeaver bool) CaseVM {
+	vm := CaseVM{C: c, Coverage: map[string]int{}}
 	vm.Emp, _ = s.app.Employee(c.EmployeeID)
 	defs := s.app.StepDefs(c)
 	doneAuto, doneAll := 0, 0
@@ -668,7 +711,7 @@ func (s *Server) casesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type row struct {
-		C       *core.Case
+		C       *core.Case `field:"subject"`
 		Emp     core.Employee
 		Auto    string
 		Open    int
@@ -722,14 +765,14 @@ func (s *Server) casePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.canSeeCase(u, c) {
-		http.Error(w, "403: a manager sees their own reports' cases", http.StatusForbidden)
+		http.Error(w, "403: this case is outside what your role may see", http.StatusForbidden)
 		return
 	}
 	type vmT struct {
-		caseVM
+		CaseVM
 		Participants []participant
 	}
-	vm := vmT{caseVM: s.buildCaseVM(c, false)}
+	vm := vmT{CaseVM: s.buildCaseVM(c, false)}
 	// Who touched this case, read from the record: the leaver, their
 	// manager, and every named approver with the state of their decision.
 	vm.Participants = append(vm.Participants, participant{Who: "Leaver", Name: vm.Emp.Name,
@@ -759,6 +802,12 @@ func (s *Server) casePage(w http.ResponseWriter, r *http.Request) {
 			if id, _ := rc.Data["approval_id"].(string); id != "" {
 				if st, ok := aps[id]; ok {
 					st.status, _ = rc.Data["status"].(string)
+				}
+			}
+		case "approval.withdrawn":
+			if id, _ := rc.Data["approval_id"].(string); id != "" {
+				if st, ok := aps[id]; ok {
+					st.status = "withdrawn"
 				}
 			}
 		}
@@ -794,11 +843,13 @@ func (s *Server) indoubtPage(w http.ResponseWriter, r *http.Request) {
 		HasAI   bool
 		AIModel string
 		Oldest  string
+		Held    int
 	}
 	v := vm{Drafts: map[string]*inDoubtDraft{}}
 	if ai := s.app.Router().AI(); ai != nil {
 		v.HasAI, v.AIModel = true, ai.Model()
 	}
+	v.Held = len(s.app.HeldEvents())
 	var oldest time.Time
 	for _, it := range s.app.InDoubt(false) {
 		if it.Open {
@@ -821,6 +872,22 @@ func (s *Server) indoubtPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, "indoubt", "indoubt", "In doubt", v)
+}
+
+// releaseHeld lets HR Ops or HR admin release the events the circuit
+// breaker is holding. The release is receipted under the person's name.
+func (s *Server) releaseHeld(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, "hrops", "hradmin")
+	if !ok {
+		return
+	}
+	n := len(s.app.HeldEvents())
+	if err := s.app.ReleaseHeld(u.ID); err != nil {
+		s.setFlash(r, "Release failed; the events stay on hold: "+err.Error())
+	} else {
+		s.setFlash(r, fmt.Sprintf("Released %d held HRIS events; the release is receipted under your name.", n))
+	}
+	http.Redirect(w, r, "/indoubt", http.StatusSeeOther)
 }
 
 // indoubtDraft runs the investigation agent for one item and stores the
@@ -1016,6 +1083,16 @@ type adminVM struct {
 
 var lastChecks = map[string]kernel.CheckResult{}
 var lastCanaries []kernel.CanaryResult
+
+// adaptersPage is the adapter health page: deny by default, open only to
+// the roles that run the systems (HR operations, the HR admin, IT).
+func (s *Server) adaptersPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUser(w, r, "hrops", "hradmin", "it"); !ok {
+		return
+	}
+	type vm struct{ Rows []kernel.FamilyStatus }
+	s.render(w, r, "adapters", "adapters", "Systems", vm{Rows: s.app.AdapterStatus(r.Context())})
+}
 
 func (s *Server) adminPage(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireUser(w, r, "hrops", "hradmin"); !ok {
@@ -1315,7 +1392,7 @@ func (s *Server) letterPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	type vm struct {
-		C    *core.Case
+		C    *core.Case `field:"subject"`
 		Emp  core.Employee
 		Seq  int64
 		Hash string

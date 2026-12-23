@@ -38,6 +38,8 @@ type Server struct {
 	exportDir   string
 	lastAudit   []audit.Check
 	lastAuditAt time.Time
+	hookLimiter *ipLimiter // per-address limit on /hooks/docusign
+	getRoutes   []string   // GET patterns, in registration order
 }
 
 func New(app *kernel.App) (*Server, error) {
@@ -45,32 +47,13 @@ func New(app *kernel.App) (*Server, error) {
 		"fdisplay":  kernel.FDisplay,
 		"short":     core.Short,
 		"hasPrefix": strings.HasPrefix,
+		"join":      strings.Join,
 		"inr": func(v any) string {
 			f, ok := v.(float64)
 			if !ok {
 				return fmt.Sprint(v)
 			}
-			neg := ""
-			if f < 0 {
-				neg, f = "−", -f
-			}
-			s := fmt.Sprintf("%.2f", f)
-			// Indian grouping: 12,34,567.00
-			parts := strings.SplitN(s, ".", 2)
-			ip := parts[0]
-			if len(ip) > 3 {
-				head, tail := ip[:len(ip)-3], ip[len(ip)-3:]
-				var hp []string
-				for len(head) > 2 {
-					hp = append([]string{head[len(head)-2:]}, hp...)
-					head = head[:len(head)-2]
-				}
-				if head != "" {
-					hp = append([]string{head}, hp...)
-				}
-				ip = strings.Join(hp, ",") + "," + tail
-			}
-			return neg + "₹" + ip + "." + parts[1]
+			return kernel.FormatINR(f)
 		},
 		"timefmt": func(t time.Time) string {
 			if t.IsZero() {
@@ -86,13 +69,14 @@ func New(app *kernel.App) (*Server, error) {
 		},
 		"lower":    strings.ToLower,
 		"slicestr": func(ss ...string) []string { return ss },
+		"slicedoc": func(s any, edit bool) map[string]any { return map[string]any{"S": s, "Edit": edit} },
 	}
 	t, err := template.New("").Funcs(funcs).ParseFS(tmplFS, "templates/*.tmpl")
 	if err != nil {
 		return nil, err
 	}
 	s := &Server{app: app, tmpl: t, mux: http.NewServeMux(),
-		sessions: map[string]string{}, flash: map[string]string{},
+		sessions: map[string]string{}, flash: map[string]string{}, hookLimiter: newIPLimiter(),
 		exportDir: filepath.Join(app.Config().DataDir, "..", "..", "export")}
 	s.routes()
 	return s, nil
@@ -144,12 +128,34 @@ type Page struct {
 	Kill    kernel.KillSwitch
 	Partial bool
 	Data    any
+	// Modes is the mode banner: each bound family, stand-in or real.
+	Modes ModeBanner
+}
+
+// ModeBanner says which families reach real systems and which stand-ins.
+type ModeBanner struct {
+	Real, Standin []string // "family (adapter)"
+}
+
+func (s *Server) modeBanner() ModeBanner {
+	var b ModeBanner
+	for _, m := range s.app.Modes() {
+		label := m.Family + " (" + m.Adapter + ")"
+		if m.Mode == "real" {
+			b.Real = append(b.Real, label)
+		} else {
+			b.Standin = append(b.Standin, m.Family)
+		}
+	}
+	return b
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, name, active, titleStr string, data any) {
 	u, _ := s.user(r)
+	// Templates receive already-filtered data (spec §6).
 	p := Page{Title: titleStr, Active: active, User: u, Flash: s.takeFlash(r),
-		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: data}
+		Kill: s.app.Kill(), Partial: r.URL.Query().Get("partial") == "1", Data: s.filterFor(u, data),
+		Modes: s.modeBanner()}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	tname := name
 	if p.Partial {
@@ -182,8 +188,10 @@ func homeFor(u core.User) string {
 	switch u.Role {
 	case "leaver":
 		return "/chat"
-	case "manager", "payroll":
+	case "manager", "payroll", "it":
 		return "/work"
+	case "admin":
+		return "/readiness"
 	case "auditor":
 		return "/audit"
 	case "hradmin":

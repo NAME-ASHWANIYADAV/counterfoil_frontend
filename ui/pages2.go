@@ -87,7 +87,7 @@ func (s *Server) taskForUser(u core.User, taskID string) (*core.Task, bool) {
 }
 
 func (s *Server) surveyPage(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, surveyRoles...)
 	if !ok {
 		return
 	}
@@ -112,7 +112,7 @@ func (s *Server) surveyPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) surveySubmit(w http.ResponseWriter, r *http.Request) {
-	u, ok := s.requireUser(w, r)
+	u, ok := s.requireUser(w, r, surveyRoles...)
 	if !ok {
 		return
 	}
@@ -142,25 +142,42 @@ func (s *Server) surveySubmit(w http.ResponseWriter, r *http.Request) {
 // canSeeEmployee scopes the browse surfaces: HR back-office roles see
 // the organisation; a manager sees themselves and their direct reports,
 // never the wider workforce (or its salaries).
+// Visibility is deny by default (spec §6): a role not named here sees no
+// employee and no case.
 func canSeeEmployee(u core.User, e core.Employee) bool {
-	if u.Role != "manager" {
+	switch u.Role {
+	case "hrops", "hradmin", "auditor", "payroll":
 		return true
+	case "manager":
+		return e.ID == u.EmpID || e.ManagerID == u.EmpID
+	case "leaver":
+		return u.EmpID != "" && e.ID == u.EmpID
 	}
-	return e.ID == u.EmpID || e.ManagerID == u.EmpID
+	return false
 }
 
 func (s *Server) canSeeCase(u core.User, c *core.Case) bool {
 	if c == nil {
 		return false
 	}
-	if u.Role != "manager" {
+	switch u.Role {
+	case "hrops", "hradmin", "auditor", "payroll":
 		return true
+	case "manager", "leaver":
+		if c.Sealed && u.Role == "manager" {
+			return false
+		}
+		e, ok := s.app.Employee(c.EmployeeID)
+		return ok && canSeeEmployee(u, e)
+	case "admin", "it":
+		// The Admin desk and IT: only cases where they hold a task.
+		for _, t := range s.app.TasksFor(u.Role, u.ID) {
+			if t.CaseID == c.ID {
+				return true
+			}
+		}
 	}
-	if c.Sealed {
-		return false
-	}
-	e, ok := s.app.Employee(c.EmployeeID)
-	return ok && canSeeEmployee(u, e)
+	return false
 }
 
 // ---------------------------------------------------------------- search
@@ -357,4 +374,76 @@ func (s *Server) aboutPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, r, "about", "", "About", v)
+}
+
+// ---------------------------------------------------------------- clearance
+
+// clearancePage is the exit clearance board (6.3): the F&F owner and HR
+// see each leaver's items. It carries names, ids and dates only: no
+// salary, settlement amount or personal address (spec §6).
+func (s *Server) clearancePage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUser(w, r, "payroll", "hrops", "hradmin", "auditor"); !ok {
+		return
+	}
+	s.render(w, r, "clearance", "clearance", "Exit clearance", s.app.Clearance())
+}
+
+// ---------------------------------------------------------------- readiness
+
+type readinessVM struct {
+	B         kernel.Readiness
+	AdminView bool // the Admin desk's view: its rows only, Name, DOJ, unit, location
+	Banner    string
+}
+
+// readinessPage is the joiner readiness board (plan 3.8). Fields are
+// filtered here, before the template (spec §6): the Admin desk sees only
+// the sheet's rows; a manager only their own team's joiners.
+func (s *Server) readinessPage(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.requireUser(w, r, "hrops", "hradmin", "auditor", "manager", "admin")
+	if !ok {
+		return
+	}
+	b := s.app.Readiness()
+	v := readinessVM{AdminView: u.Role == "admin"}
+	switch {
+	case b.SheetErr != "":
+		v.Banner = b.SheetErr + " — requests wait as PENDING; nothing is lost."
+	case b.Health.Mode != "" && !b.Health.OK:
+		v.Banner = "the adapter bound to the Admin sheet is not healthy: " + b.Health.Detail
+	}
+	switch u.Role {
+	case "admin":
+		strip := func(rs []kernel.SheetRow) []kernel.SheetRow {
+			out := make([]kernel.SheetRow, len(rs))
+			for i, x := range rs {
+				out[i] = kernel.SheetRow{RowID: x.RowID, Name: x.Name, Date: x.Date, Location: x.Location, Unit: x.Unit,
+					Request: x.Request, Status: x.Status, SeatNo: x.SeatNo, CardNo: x.CardNo, AdminNote: x.AdminNote,
+					Due: x.Due, Overdue: x.Overdue}
+			}
+			return out
+		}
+		v.B = kernel.Readiness{Today: b.Today, Open: strip(b.Open), CannotDo: strip(b.CannotDo)}
+		for _, cl := range b.Clashes {
+			v.B.Clashes = append(v.B.Clashes, kernel.CardClash{CardNo: cl.CardNo, Holders: cl.Holders})
+		}
+	case "manager":
+		v.B = kernel.Readiness{Today: b.Today}
+		for _, row := range b.Rows {
+			if e, ok := s.app.Employee(row.EmployeeID); ok && canSeeEmployee(u, e) {
+				// §6 manager fields: name, DOJ, role, case status. Not
+				// Admin's note, the location, unit, seat or card.
+				steps := make([]kernel.ReadinessStep, len(row.Steps))
+				for i, st := range row.Steps {
+					steps[i] = kernel.ReadinessStep{ID: st.ID, Title: st.Title, Status: st.Status}
+				}
+				v.B.Rows = append(v.B.Rows, kernel.ReadinessRow{CaseID: row.CaseID, EmployeeID: row.EmployeeID,
+					Name: row.Name, DOJ: row.DOJ, Status: row.Status, Late: row.Late, Urgent: row.Urgent,
+					Withdrawn: row.Withdrawn, Steps: steps, Red: row.Red})
+			}
+		}
+	default:
+		v.B = b
+	}
+	s.render(w, r, "readiness", "readiness", "Joiner readiness", v)
 }

@@ -5,7 +5,7 @@
 <div class="card tight">
   <div class="hd"><h2>Employees</h2>
     <span style="display:flex;gap:10px;align-items:center"><span class="note">{{len .Data}} on record</span>
-    {{if eq .User.Role "hrops"}}<a class="btn sm" href="/onboarding/new">Start onboarding</a>{{end}}</span></div>
+    {{if eq .User.Role "hrops"}}<a class="btn sm" href="/onboarding/new">Start onboarding</a> <a class="btn sm" href="/offers/new">Draft an offer</a>{{end}}</span></div>
   <table class="t">
     <tr><th>Name</th><th style="width:110px">ID</th><th>Title</th><th style="width:120px">Location</th><th>Manager</th><th style="width:90px" class="num">Leave days</th><th style="width:190px">Exit</th></tr>
     {{range .Data}}
@@ -13,9 +13,9 @@
       <td><a href="/people/{{.E.ID}}"><b>{{.E.Name}}</b></a></td>
       <td><span class="hash">{{.E.ID}}</span></td>
       <td>{{.E.Title}}</td>
-      <td class="note">{{.E.Location}}</td>
+      <td class="note">{{if .E.Location}}{{.E.Location}}{{else}}—{{end}}</td>
       <td class="note">{{if .ManagerName}}{{.ManagerName}}{{else}}—{{end}}</td>
-      <td class="num">{{printf "%.1f" .E.LeaveBalanceDays}}</td>
+      <td class="num">{{if .ShowLeave}}{{printf "%.1f" .E.LeaveBalanceDays}}{{else}}<span class="note">—</span>{{end}}</td>
       <td>{{if .Case}}
         <a href="/cases/{{.Case.ID}}"><span class="pill {{if eq (printf "%s" .Case.Status) "open"}}p-running{{else}}p-done{{end}}">{{.Case.ID}} · {{.CaseDone}}/{{.CaseAll}} steps</span></a>
       {{else}}<span class="note">active — no exit on record</span>{{end}}</td>

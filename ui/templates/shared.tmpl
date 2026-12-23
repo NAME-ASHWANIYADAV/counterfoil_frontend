@@ -22,22 +22,35 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
       <a href="/chat" {{if eq .Active "chat"}}class="on"{{end}}><span class="dot"></span>Chat</a>
       <a href="/myexit" {{if eq .Active "myexit"}}class="on"{{end}}><span class="dot"></span>My exit</a>
     {{end}}
-    {{if or (eq .User.Role "manager") (eq .User.Role "payroll")}}
+    {{if or (eq .User.Role "manager") (eq .User.Role "payroll") (eq .User.Role "admin") (eq .User.Role "it")}}
       <a href="/work" {{if eq .Active "work"}}class="on"{{end}}><span class="dot"></span>Your work</a>
     {{end}}
-    {{if ne .User.Role "leaver"}}
+    {{if and (ne .User.Role "leaver") (ne .User.Role "admin") (ne .User.Role "it")}}
       <a href="/cases" {{if eq .Active "cases"}}class="on"{{end}}><span class="dot"></span>Cases</a>
       <a href="/people" {{if eq .Active "people"}}class="on"{{end}}><span class="dot"></span>People</a>
       <a href="/clocks" {{if eq .Active "clocks"}}class="on"{{end}}><span class="dot"></span>Clocks</a>
     {{end}}
+    {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor") (eq .User.Role "manager") (eq .User.Role "admin")}}
+      <a href="/readiness" {{if eq .Active "readiness"}}class="on"{{end}}><span class="dot"></span>Joiner readiness</a>
+    {{end}}
+    {{if or (eq .User.Role "payroll") (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
+      <a href="/clearance" {{if eq .Active "clearance"}}class="on"{{end}}><span class="dot"></span>Exit clearance</a>
+    {{end}}
+    {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
+      <a href="/milestones" {{if eq .Active "milestones"}}class="on"{{end}}><span class="dot"></span>Milestones</a>
+      <a href="/rules" {{if eq .Active "rules"}}class="on"{{end}}><span class="dot"></span>Rules</a>
+    {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "payroll") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/indoubt" {{if eq .Active "indoubt"}}class="on"{{end}}><span class="dot"></span>In doubt</a>
     {{end}}
-    {{if ne .User.Role "leaver"}}<div class="navdiv"></div>
+    {{if and (ne .User.Role "leaver") (ne .User.Role "admin") (ne .User.Role "it")}}<div class="navdiv"></div>
       <a href="/dashboard" {{if eq .Active "dashboard"}}class="on"{{end}}><span class="dot"></span>Dashboard</a>
     {{end}}
     {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin")}}
       <a href="/admin" {{if eq .Active "admin"}}class="on"{{end}}><span class="dot"></span>Controls &amp; drills</a>
+    {{end}}
+    {{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}}
+      <a href="/adapters" {{if eq .Active "adapters"}}class="on"{{end}}><span class="dot"></span>Systems</a>
     {{end}}
     {{if or (eq .User.Role "payroll") (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "auditor")}}
       <a href="/mandates" {{if eq .Active "mandates"}}class="on"{{end}}><span class="dot"></span>Mandates</a>
@@ -47,7 +60,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
     {{end}}
     <a href="/doctrine" {{if eq .Active "doctrine"}}class="on"{{end}}><span class="dot"></span>How decisions are made</a>
   </nav>
-  {{if ne .User.Role "leaver"}}
+  {{if and (ne .User.Role "leaver") (ne .User.Role "admin")}}
   <form class="sidesearch" action="/search" method="get">
     <input type="search" name="q" placeholder="Search the record" aria-label="Search">
   </form>
@@ -60,6 +73,7 @@ try{if(sessionStorage.cfb)document.documentElement.classList.remove("boot");sess
   </div>
 </aside>
 <div class="content">
+  {{if .User.ID}}<div class="modebar">{{if .Modes.Real}}<strong>Real systems:</strong> {{join .Modes.Real ", "}}{{if .Modes.Standin}} · <span class="sub">stand-in: {{join .Modes.Standin ", "}}</span>{{end}}{{else}}All systems are stand-ins ({{join .Modes.Standin ", "}}){{end}}{{if or (eq .User.Role "hrops") (eq .User.Role "hradmin") (eq .User.Role "it")}} · <a href="/adapters">Systems</a>{{end}}</div>{{end}}
   {{if .Kill.On}}<div class="killbar">⏸ Kill switch is ON ({{.Kill.Scope}}) — the next action is blocked.
     <span class="sub">Clocks keep running: pausing agents never extends a legal deadline.</span></div>{{end}}
   {{if .Flash}}<div class="flash{{if hasPrefix .Flash "REFUSED"}} refuse{{end}}">{{.Flash}}</div>{{end}}

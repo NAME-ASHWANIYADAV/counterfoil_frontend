@@ -18,7 +18,7 @@ browser ── https://<your-app>.vercel.app          (THIS repo, deployed on Ve
                     │   proxies every path, same origin —
                     │   sessions, forms and the live poller just work
                     ▼
-          https://counterfoil-backend.onrender.com (backend repo, deployed on Render)
+          https://counterfoilbackend-vk0oz091.back4.app (backend repo, Docker container on Back4App)
           renders the pages in ui/templates · runs agents, warrants, receipts
 ```
 
@@ -27,13 +27,13 @@ talks to the Vercel origin, cookies stay first-party and nothing needed CORS.
 
 ## Deploy (two steps)
 
-1. Deploy the backend on Render first — build `go build -o cfoil ./cmd/cfoil`, start
+1. Deploy the backend container first (its `Dockerfile`; port 8080, health check `/healthz`), start
    `./cfoil demo`, env `CFOIL_AI_API_KEY`. Its README has the details (the service binds
    Render's `PORT` and keeps itself awake on the free tier by pinging its own
    `/healthz`).
-2. Import **this repo** in Vercel (no framework, no build command) and put your Render
+2. Import **this repo** in Vercel (no framework, no build command) and put your backend
    URL into `vercel.json` — it ships pointing at
-   `https://counterfoil-backend.onrender.com`; edit that one line if your service name
+   `https://counterfoilbackend-vk0oz091.back4.app`; edit that one line if your service name
    differs. Deploy. The whole product is now live at your Vercel URL.
 
 ## What's in `ui/` (the interface source)
